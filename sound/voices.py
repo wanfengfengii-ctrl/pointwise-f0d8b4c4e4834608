@@ -5,6 +5,9 @@ import sqlite3
 from session.listing import read_session_context, resolve_session_part
 from sound.holds import HoldChange, HoldReason, is_sounding
 
+VOICE_ONSET = 'onset'
+VOICE_CONTINUATION = 'continuation'
+
 
 @dataclass(frozen=True)
 class Voice:
@@ -16,6 +19,7 @@ class Voice:
     reasons: frozenset[HoldReason]
     released_sequence: int | None = None
     ended_sequence: int | None = None
+    kind: str = VOICE_ONSET
 
     @property
     def started_sequence(self) -> int:
@@ -40,9 +44,14 @@ def create_voice_tables(db: sqlite3.Connection) -> None:
             reasons_json TEXT NOT NULL,
             released_sequence INTEGER,
             ended_sequence INTEGER,
+            kind TEXT NOT NULL DEFAULT 'onset'
+                CHECK (kind IN ('onset', 'continuation')),
             PRIMARY KEY (rehearsal_id, voice_id)
         )
     ''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(voices)')}
+    if 'kind' not in columns:
+        db.execute("ALTER TABLE voices ADD COLUMN kind TEXT NOT NULL DEFAULT 'onset'")
     db.execute('''
         CREATE INDEX IF NOT EXISTS active_voices ON voices (rehearsal_id, voice_id)
         WHERE ended_sequence IS NULL
@@ -51,16 +60,18 @@ def create_voice_tables(db: sqlite3.Connection) -> None:
 
 def insert_voice(db: sqlite3.Connection, voice: Voice) -> None:
     db.execute('''
-        INSERT INTO voices (rehearsal_id, voice_id, part, pitch, beat, reasons_json)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO voices (rehearsal_id, voice_id, part, pitch, beat, reasons_json, kind)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
     ''', (voice.rehearsal_id, voice.voice_id, voice.part, str(voice.pitch), str(voice.beat),
-          json.dumps(sorted(voice.reasons))))
+          json.dumps(sorted(voice.reasons)), voice.kind))
 
 
 def _from_row(row: sqlite3.Row) -> Voice:
+    columns = row.keys()
+    kind = row['kind'] if 'kind' in columns else VOICE_ONSET
     return Voice(row['rehearsal_id'], row['voice_id'], row['part'], int(row['pitch']), int(row['beat']),
                  frozenset(HoldReason(reason) for reason in json.loads(row['reasons_json'])),
-                 row['released_sequence'], row['ended_sequence'])
+                 row['released_sequence'], row['ended_sequence'], kind)
 
 
 def get_voice(db: sqlite3.Connection, rehearsal_id: int, voice_id: int) -> Voice | None:

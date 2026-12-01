@@ -3,7 +3,7 @@ import sqlite3
 
 from review.archive import FrozenReview, get_review, save_frozen_review
 from review.compare import compare_onsets
-from review.performances import build_performances
+from review.performances import build_continuations, build_performances
 from review.reconcile import collect_close_facts
 from session.lifecycle import mark_closed
 from session.listing import read_session_context
@@ -22,6 +22,7 @@ def close_session(db: sqlite3.Connection, rehearsal_id: int) -> FrozenReview:
         facts = readiness.facts
         performances = build_performances(facts, context.score.parts)
         comparison = compare_onsets(context.score.expectations, performances)
+        continuations = build_continuations(db, facts, context.score.parts, rehearsal_id)
         review = FrozenReview(
             rehearsal_id, context.score.score_version, len(facts.events),
             [asdict(item) for item in context.rehearsal.assignments],
@@ -29,6 +30,7 @@ def close_session(db: sqlite3.Connection, rehearsal_id: int) -> FrozenReview:
             [{'note_index': index, 'voice_id': voice_id} for index, voice_id in comparison.matched],
             [asdict(item) for item in comparison.missing],
             [asdict(item) for item in comparison.extra],
+            list(continuations),
         )
         save_frozen_review(db, review)
         mark_closed(db, rehearsal_id)

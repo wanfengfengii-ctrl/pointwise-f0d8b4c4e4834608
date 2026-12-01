@@ -5,7 +5,7 @@ from console.reconcile import reconcile_pending_operations
 from sound.holds import HoldReason
 from sound.journal import SourceEvent, read_source_events
 from sound.pedals import PedalState, read_pedal_state
-from sound.voices import Voice, list_performance_voices
+from sound.voices import VOICE_CONTINUATION, Voice, list_performance_voices
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,27 @@ def _journal_agrees(facts: CloseFacts, positions: PedalState) -> bool:
             pedals[event.data['pedal']] = event.data['action'] == 'down'
         elif event.kind == 'key_down':
             voice = voices.get(event.voice_id)
-            if voice is None or voice.voice_id != sequence:
+            if voice is None or voice.voice_id != sequence or voice.kind != 'onset':
                 return False
             if (voice.part, voice.beat, voice.pitch) != (event.data['part'], event.data['beat'], event.data['pitch']):
                 return False
             reasons[voice.voice_id] = set()
+        elif event.kind == 'carry_in':
+            voice = voices.get(event.voice_id)
+            if voice is None or voice.voice_id != sequence or voice.kind != VOICE_CONTINUATION:
+                return False
+            if (voice.part, voice.beat, voice.pitch) != (event.data['part'], event.data['beat'], event.data['pitch']):
+                return False
+            reasons[voice.voice_id] = set()
+        elif event.kind == 'carry_out':
+            voice = voices.get(event.voice_id)
+            if voice is None or voice.voice_id in endings:
+                return False
+            if (voice.part, voice.pitch) != (event.data['part'], event.data['pitch']):
+                return False
+            # The source records no physical key release for a carried note.
+            if voice.voice_id in releases:
+                return False
         else:
             voice = voices.get(event.voice_id)
             if voice is None or voice.voice_id in releases:

@@ -3,8 +3,10 @@ from dataclasses import dataclass, replace
 
 from review.reconcile import CloseFacts
 from score.parts import ScorePart
+from sound.carry import list_incoming_carries
 from sound.holds import HoldReason
 from sound.journal import SourceEvent
+from sound.voices import VOICE_CONTINUATION
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,15 @@ class PerformedOnset:
     ended_sequence: int | None
     end_cause: dict | None
     hold_provenance: tuple[HoldProvenance, ...]
+
+
+def _end_cause(event: SourceEvent) -> dict:
+    cause = {'kind': event.kind, 'sequence': event.sequence}
+    if event.operation_id is not None:
+        cause['operation_id'] = event.operation_id
+    if 'carry_id' in event.data:
+        cause['carry_id'] = event.data['carry_id']
+    return cause
 
 
 def _collect_provenance(events: tuple[SourceEvent, ...]) -> dict[int, list[HoldProvenance]]:
@@ -57,16 +68,19 @@ def _collect_provenance(events: tuple[SourceEvent, ...]) -> dict[int, list[HoldP
     return by_voice
 
 
+def _onset_voices(facts: CloseFacts):
+    return tuple(voice for voice in facts.voices if voice.kind != VOICE_CONTINUATION)
+
+
 def build_performances(facts: CloseFacts, parts: tuple[ScorePart, ...]) -> tuple[PerformedOnset, ...]:
     by_sequence = {event.sequence: event for event in facts.events}
     by_voice = _collect_provenance(facts.events)
     order = {part.name: part.order for part in parts}
     performances = []
-    for voice in sorted(facts.voices, key=lambda row: (row.beat, order[row.part], row.started_sequence)):
+    for voice in sorted(_onset_voices(facts),
+                        key=lambda row: (row.beat, order[row.part], row.started_sequence)):
         end = by_sequence.get(voice.ended_sequence)
-        cause = None
-        if end is not None:
-            cause = {'kind': end.kind, 'sequence': end.sequence, 'operation_id': end.operation_id}
+        cause = _end_cause(end) if end is not None else None
         holds = tuple(sorted(by_voice.get(voice.voice_id, []),
                              key=lambda item: (item.added_sequence, item.reason)))
         performances.append(PerformedOnset(
@@ -74,3 +88,41 @@ def build_performances(facts: CloseFacts, parts: tuple[ScorePart, ...]) -> tuple
             voice.released_sequence, voice.ended_sequence, cause, holds,
         ))
     return tuple(performances)
+
+
+def build_continuations(
+    db, facts: CloseFacts, parts: tuple[ScorePart, ...], rehearsal_id: int
+) -> tuple[dict, ...]:
+    by_sequence = {event.sequence: event for event in facts.events}
+    by_voice = _collect_provenance(facts.events)
+    order = {part.name: part.order for part in parts}
+    receipts = {
+        receipt.target_voice_id: receipt
+        for receipt in list_incoming_carries(db, rehearsal_id)
+    }
+    continuation_voices = sorted(
+        (voice for voice in facts.voices if voice.kind == VOICE_CONTINUATION),
+        key=lambda row: (row.beat, order[row.part], row.started_sequence),
+    )
+    entries = []
+    for voice in continuation_voices:
+        end = by_sequence.get(voice.ended_sequence)
+        cause = _end_cause(end) if end is not None else None
+        holds = tuple(sorted(by_voice.get(voice.voice_id, []),
+                             key=lambda item: (item.added_sequence, item.reason)))
+        entry = {
+            'voice_id': voice.voice_id,
+            'part': voice.part,
+            'pitch': voice.pitch,
+            'beat': voice.beat,
+            'started_sequence': voice.started_sequence,
+            'released_sequence': voice.released_sequence,
+            'ended_sequence': voice.ended_sequence,
+            'end_cause': cause,
+            'hold_provenance': [hold.__dict__ for hold in holds],
+        }
+        receipt = receipts.get(voice.voice_id)
+        if receipt is not None:
+            entry['carry'] = receipt.payload()
+        entries.append(entry)
+    return tuple(entries)

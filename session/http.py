@@ -16,6 +16,7 @@ from session.lifecycle import create_session_tables
 from session.listing import read_session_context
 from session.opening import open_session
 from session.storage import ServiceError, initialize_database, open_database, valid_identifier
+from sound.carry import CarryRequest, carry_note, create_carry_tables
 from sound.journal import create_journal_tables
 from sound.keys import KeyEvent, key_event
 from sound.pedals import create_pedal_tables
@@ -23,7 +24,7 @@ from sound.voices import create_voice_tables, get_voices
 
 
 _TABLES = (create_score_tables, create_session_tables, create_journal_tables, create_voice_tables,
-           create_pedal_tables, create_receipt_tables, create_review_tables)
+           create_pedal_tables, create_receipt_tables, create_carry_tables, create_review_tables)
 _MAX_BODY = 1024 * 1024
 
 
@@ -147,6 +148,11 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
         if tail == ['close']:
             _fields(self._read_object())
             return 200, close_session(db, rehearsal_id).payload()
+        if tail == ['carry']:
+            data = _fields(self._read_object(),
+                           ('carry_id', 'voice_id', 'target_rehearsal_id', 'target_part', 'target_beat'))
+            request = CarryRequest.parse(data)
+            return 200, carry_note(db, rehearsal_id, request).payload()
         raise ServiceError(404, 'route_not_found', 'HTTP route does not exist')
 
 

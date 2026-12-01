@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, field
 import json
 import sqlite3
 
@@ -16,9 +16,22 @@ class FrozenReview:
     matched: list[dict]
     missing: list[dict]
     extra: list[dict]
+    continuations: list[dict] = field(default_factory=list)
 
     def payload(self) -> dict:
-        return asdict(self)
+        data = {
+            'rehearsal_id': self.rehearsal_id,
+            'score_version': self.score_version,
+            'source_event_count': self.source_event_count,
+            'assignments': self.assignments,
+            'performances': self.performances,
+            'matched': self.matched,
+            'missing': self.missing,
+            'extra': self.extra,
+        }
+        if self.continuations:
+            data['continuations'] = self.continuations
+        return data
 
 
 def create_review_tables(db: sqlite3.Connection) -> None:
@@ -38,7 +51,11 @@ def save_frozen_review(db: sqlite3.Connection, review: FrozenReview) -> None:
 def find_frozen_review(db: sqlite3.Connection, rehearsal_id: int) -> FrozenReview | None:
     row = db.execute('SELECT review_json FROM frozen_reviews WHERE rehearsal_id = ?',
                      (rehearsal_id,)).fetchone()
-    return FrozenReview(**json.loads(row['review_json'])) if row is not None else None
+    if row is None:
+        return None
+    payload = json.loads(row['review_json'])
+    payload.setdefault('continuations', [])
+    return FrozenReview(**payload)
 
 
 def get_review(db: sqlite3.Connection, rehearsal_id: int) -> FrozenReview:
